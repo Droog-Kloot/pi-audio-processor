@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import re
 import yaml
 import threading
 from contextlib import contextmanager
@@ -132,6 +133,39 @@ def error(exc):
     from werkzeug.exceptions import HTTPException
     if isinstance(exc,HTTPException): return jsonify(error=exc.description),exc.code
     return jsonify(error=str(exc)),400 if isinstance(exc,ValueError) else 503
+
+PRESETS=STATE.parent / "presets"
+
+def preset_path(name):
+    if not re.fullmatch(r"[A-Za-z0-9 _-]{1,48}",name): raise ValueError("Invalid preset name")
+    return PRESETS / (name+".json")
+
+@app.get("/api/presets")
+def presets():
+    return jsonify(sorted(p.stem for p in PRESETS.glob("*.json")))
+
+@app.post("/api/presets")
+def store_preset():
+    name=request.get_json()["name"]
+    path=preset_path(name)
+    with lock, connect() as ws:
+        PRESETS.mkdir(parents=True,exist_ok=True)
+        with path.open("x") as stream: json.dump(config(ws),stream,indent=2)
+    return jsonify(ok=True)
+
+@app.post("/api/presets/load")
+def load_preset():
+    path=preset_path(request.get_json()["name"])
+    with lock, connect() as ws:
+        c=json.loads(path.read_text())
+        rpc(ws,"SetConfigJson",json.dumps(c))
+        save_config(c)
+    return jsonify(ok=True)
+
+@app.post("/api/presets/delete")
+def delete_preset():
+    with lock: preset_path(request.get_json()["name"]).unlink()
+    return jsonify(ok=True)
 
 if __name__=="__main__":
     app.run(host="0.0.0.0",port=8080,debug=False)
