@@ -175,6 +175,7 @@ def load_preset():
     path=preset_path(request.get_json()["name"])
     with lock, connect() as ws:
         c=json.loads(path.read_text())
+        c["devices"]=config(ws)["devices"]
         rpc(ws,"SetConfigJson",json.dumps(c))
         save_config(c)
     return jsonify(ok=True)
@@ -182,6 +183,33 @@ def load_preset():
 @app.post("/api/presets/delete")
 def delete_preset():
     with lock: preset_path(request.get_json()["name"]).unlink()
+    return jsonify(ok=True)
+
+@app.get("/api/devices")
+def devices():
+    with lock, connect() as ws:
+        c=config(ws)
+        result={}
+        for key,cmd in (("capture","GetAvailableCaptureDevices"),("playback","GetAvailablePlaybackDevices")):
+            current=c["devices"][key]["device"]
+            options=rpc(ws,cmd,"Alsa")
+            if not any(x[0]==current for x in options): options.insert(0,[current,"Current device"])
+            result[key]={"current":current,"options":options}
+        return jsonify(result)
+
+@app.post("/api/devices")
+def change_devices():
+    data=request.get_json()
+    with lock, connect() as ws:
+        c=config(ws)
+        for key,cmd in (("capture","GetAvailableCaptureDevices"),("playback","GetAvailablePlaybackDevices")):
+            selected=data[key]
+            current=c["devices"][key]["device"]
+            if selected!=current and selected not in [x[0] for x in rpc(ws,cmd,"Alsa")]: raise ValueError("Unknown device")
+            c["devices"][key]["device"]=selected
+        rpc(ws,"ValidateConfigJson",json.dumps(c))
+        rpc(ws,"SetConfigJson",json.dumps(c))
+        save_config(c)
     return jsonify(ok=True)
 
 AGC_FILE=STATE.parent / "agc.json"
