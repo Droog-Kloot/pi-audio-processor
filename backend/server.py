@@ -1,6 +1,7 @@
 import json
 import math
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from flask import Flask, request, jsonify
 import websocket
@@ -15,8 +16,13 @@ def rpc(ws, command, value=None):
         raise RuntimeError(str(reply))
     return reply.get("value")
 
+@contextmanager
 def connect():
-    return websocket.create_connection("ws://127.0.0.1:1234", timeout=3)
+    ws = websocket.create_connection("ws://127.0.0.1:1234", timeout=3)
+    try:
+        yield ws
+    finally:
+        ws.close()
 
 def config(ws):
     value = rpc(ws, "GetConfigJson")
