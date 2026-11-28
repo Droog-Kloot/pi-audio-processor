@@ -4,6 +4,7 @@ import os
 import re
 import yaml
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from flask import Flask, request, jsonify
@@ -183,5 +184,61 @@ def delete_preset():
     with lock: preset_path(request.get_json()["name"]).unlink()
     return jsonify(ok=True)
 
+AGC_FILE=STATE.parent / "agc.json"
+AGC_DEFAULT={"enabled":False,"target":-18,"max_gain":12,"max_attenuation":12,"attack":0.5,"release":5,"silence":-60}
+agc_settings=dict(AGC_DEFAULT)
+try: agc_settings.update(json.loads(AGC_FILE.read_text()))
+except (OSError,ValueError): pass
+agc_gain=0.0
+agc_error=None
+
+@app.get("/api/agc")
+def get_agc():
+    return jsonify(**agc_settings,gain=agc_gain,error=agc_error)
+
+@app.post("/api/agc")
+def set_agc():
+    global agc_settings
+    data=request.get_json()
+    limits={"target":(-40,-6),"max_gain":(0,30),"max_attenuation":(0,30),"attack":(.1,5),"release":(.5,30),"silence":(-80,-30)}
+    with lock, connect() as ws:
+        new=dict(agc_settings)
+        for k,v in data.items():
+            if k=="enabled" and isinstance(v,bool): new[k]=v
+            elif k in limits: new[k]=number(v,*limits[k])
+            else: raise ValueError("Invalid AGC setting")
+        c=config(ws)
+        if "agc_volume" not in c["filters"]:
+            c["filters"]["agc_volume"]={"type":"Volume","parameters":{"fader":"Aux1","ramp_time":100}}
+            i=next(i for i,s in enumerate(c["pipeline"]) if s.get("name")=="compressor")
+            c["pipeline"].insert(i,{"type":"Filter","channels":[0,1],"names":["agc_volume"]})
+            rpc(ws,"SetConfigJson",json.dumps(c))
+            save_config(c)
+        AGC_FILE.parent.mkdir(parents=True,exist_ok=True)
+        AGC_FILE.write_text(json.dumps(new))
+        agc_settings=new
+    return jsonify(ok=True)
+
+def agc_loop():
+    global agc_gain,agc_error
+    while True:
+        time.sleep(.2)
+        try:
+            with lock, connect() as ws:
+                s=agc_settings
+                desired=0.0
+                if s["enabled"]:
+                    levels=rpc(ws,"GetCaptureSignalRms")
+                    level=max(levels)
+                    desired=agc_gain if level<s["silence"] else max(-s["max_attenuation"],min(s["max_gain"],s["target"]-level))
+                tau=s["attack"] if desired<agc_gain else s["release"]
+                gain=agc_gain+(desired-agc_gain)*(1-math.exp(-.2/tau)) if s["enabled"] else 0.0
+                if abs(gain-agc_gain)>.01 or not s["enabled"]:
+                    rpc(ws,"SetFaderVolume",[1,gain])
+                    agc_gain=gain
+                agc_error=None
+        except Exception as exc: agc_error=str(exc)
+
 if __name__=="__main__":
+    threading.Thread(target=agc_loop,daemon=True).start()
     app.run(host="0.0.0.0",port=8080,debug=False)
