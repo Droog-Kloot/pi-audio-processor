@@ -8,7 +8,7 @@
 <section><h2>Presets</h2><label><input id="presetName" maxlength="48" placeholder="Preset name"><button id="savePreset">Save current</button></label><label><select id="presetList"></select><button id="loadPreset">Load</button><button id="deletePreset">Delete</button></label></section><section><h2>Effects</h2><div id="effects"></div></section><section><h2>Signal levels · dBFS peak</h2><div id="meters"></div></section>
 <div class="grid"><section><h2>Signal routing</h2><label>Mode <select id="mono"><option value="true">Mono</option><option value="false">Stereo</option></select></label><div id="routing"></div></section><section><h2>Compressor</h2><div id="compressor"></div></section></div>
 <section><h2>10-band equalizer</h2><button id="reset">Reset EQ</button><canvas id="curve" width="900" height="250"></canvas><div id="eq"></div></section>
-<section><h2>Output protection</h2><div id="limiter"></div><small>Sample clipping limiter, not look-ahead or true peak.</small></section>
+<section><h2>Automatic Gain Control</h2><label><input type="checkbox" id="agcEnabled"> Enable AGC</label><div id="agcControls"></div><label>Current correction <meter id="agcMeter" min="-30" max="30" value="0"></meter><output id="agcValue">0 dB</output></label><small id="agcError"></small></section><section><h2>Output protection</h2><div id="limiter"></div><small>Sample clipping limiter, not look-ahead or true peak.</small></section>
 <small>Development preview · changes apply when a slider is released · settings are saved automatically.</small>
 <script>
 const $=id=>document.getElementById(id);
@@ -44,7 +44,7 @@ function drawCurve(){
  ctx.save();ctx.beginPath();ctx.rect(L,T,R-L,B-T);ctx.clip();ctx.beginPath();ctx.strokeStyle='#42d99b';ctx.lineWidth=2;
  for(let i=0;i<=600;i++){const f=20*1000**(i/600);let g=0;if($('effect_eq')?.checked)frequencies.forEach((f0,j)=>g+=response(f,f0,1.414,Number($('eq'+j).value),false));if($('effect_highpass')?.checked)g+=response(f,Number($('highpass').value),.70710678,0,'high');if($('effect_lowpass')?.checked){const n=Number($('slope').value)/12;for(let j=0;j<n;j++)g+=response(f,Number($('lowpass').value),1/(2*Math.cos((2*j+1)*Math.PI/(4*n))),0,true);}if(i===0)ctx.moveTo(X(f),Y(g));else ctx.lineTo(X(f),Y(g))}ctx.stroke();ctx.restore();
 }
-function display(){document.querySelectorAll('input[type=range]').forEach(el=>{el.value=el.id.startsWith('eq')?settings.eq[Number(el.id.slice(2))]:settings[el.id];el.oninput()});$('mono').value=String(settings.mono);for(const [k,v] of Object.entries(settings.effects||{}))$('effect_'+k).checked=v;drawCurve()}
+function display(){document.querySelectorAll('input[type=range]:not([data-agc])').forEach(el=>{el.value=el.id.startsWith('eq')?settings.eq[Number(el.id.slice(2))]:settings[el.id];el.oninput()});$('mono').value=String(settings.mono);for(const [k,v] of Object.entries(settings.effects||{}))$('effect_'+k).checked=v;drawCurve()}
 async function load(){settings=await api('settings');display();ready=true}
 $('mono').onchange=()=>{settings.mono=$('mono').value==='true';send({mono:settings.mono})};
 $('reset').onclick=()=>{if(!ready)return;settings.eq=Array(10).fill(0);display();send({eq:[...settings.eq]})};
@@ -56,6 +56,13 @@ $('savePreset').onclick=()=>presetAction(async()=>{await api('presets',{name:$('
 $('loadPreset').onclick=()=>presetAction(async()=>{if(!$('presetList').value)return;await api('presets/load',{name:$('presetList').value});await load()});
 $('deletePreset').onclick=()=>{const name=$('presetList').value;if(name&&confirm('Delete preset '+name+'?'))presetAction(async()=>{await api('presets/delete',{name});await refreshPresets()})};
 refreshPresets().catch(e=>$('error').textContent=e.message);
+const agcFields=[['target','Target',-40,-6,1,'dBFS'],['max_gain','Max gain',0,30,1,'dB'],['max_attenuation','Max attenuation',0,30,1,'dB'],['attack','Attack',.1,5,.1,'s'],['release','Release',.5,30,.5,'s'],['silence','Silence threshold',-80,-30,1,'dBFS']];
+let agcReady=false;
+async function agcSend(patch){try{await api('agc',patch);$('agcError').textContent=''}catch(e){$('agcError').textContent=e.message;agcReady=false}}
+for(const [key,label,min,max,step,unit] of agcFields){const row=document.createElement('label'),name=document.createElement('span'),el=document.createElement('input'),out=document.createElement('output');name.textContent=label;el.type='range';el.min=min;el.max=max;el.step=step;el.id='agc_'+key;el.dataset.agc='1';el.oninput=()=>out.textContent=el.value+' '+unit;el.onchange=()=>agcSend({[key]:Number(el.value)});row.append(name,el,out);$('agcControls').append(row)}
+$('agcEnabled').onchange=()=>agcSend({enabled:$('agcEnabled').checked});
+async function agcPoll(){try{const d=await api('agc');if(!agcReady){$('agcEnabled').checked=d.enabled;for(const [key] of agcFields){const el=$('agc_'+key);el.value=d[key];el.oninput()}agcReady=true}$('agcMeter').value=d.gain;$('agcValue').textContent=d.gain.toFixed(1)+' dB';if(d.error)$('agcError').textContent=d.error}catch(e){$('agcError').textContent=e.message}finally{setTimeout(agcPoll,500)}}
+agcPoll();
 let previousSystem=null;
 async function systemPoll(){try{const d=await api('system');const dt=previousSystem?d.total-previousSystem.total:0;const cpu=dt>0?(100*(1-(d.idle-previousSystem.idle)/dt)).toFixed(1)+'%':'—';$('system').textContent='CPU: '+cpu+' · Temperature: '+(d.temperature===null?'—':d.temperature.toFixed(1)+' °C');previousSystem=d}catch(e){$('system').textContent='System telemetry unavailable'}finally{setTimeout(systemPoll,2000)}}
 load().catch(e=>$('error').textContent=e.message);poll();systemPoll();
