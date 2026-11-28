@@ -82,7 +82,7 @@ def update():
                 for name in f:
                     if name=="lowpass" or name.startswith("lowpass_stage_"): f[name]["parameters"]["freq"]=freq
             elif key=="slope":
-                if v not in (12,24,36,48): raise ValueError("Invalid slope")
+                if v not in (12,24,36,48,60,72,84,96): raise ValueError("Invalid slope")
                 n=int(v/12)
                 freq=f["lowpass"]["parameters"]["freq"]
                 for name in list(f):
