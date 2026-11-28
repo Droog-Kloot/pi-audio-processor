@@ -55,7 +55,7 @@ def settings():
         c = config(ws)
         f = c["filters"]
         p = c["processors"]["compressor"]["parameters"]
-        return jsonify(effects={key: any(name in step.get("names",[]) and not step.get("bypassed",False) for step in c["pipeline"]) if key!="compressor" else any(step.get("name")=="compressor" and not step.get("bypassed",False) for step in c["pipeline"]) for key,name in {"eq":"eq_1","lowpass":"lowpass","limiter":"limiter","compressor":"compressor"}.items()}, eq=[f["eq_"+str(i)]["parameters"]["gain"] for i in range(1,11)], input_gain=f["input_gain"]["parameters"]["gain"], output_gain=f["output_gain"]["parameters"]["gain"], lowpass=f["lowpass"]["parameters"]["freq"], threshold=p["threshold"], ratio=p["factor"], attack=p["attack"]*1000, release=p["release"]*1000, makeup=p["makeup_gain"], ceiling=f["limiter"]["parameters"]["clip_limit"], mono=any(x["type"]=="Mixer" and not x.get("bypassed",False) for x in c["pipeline"]))
+        return jsonify(slope=12*sum(1 for step in c["pipeline"] for name in step.get("names",[]) if name=="lowpass" or name.startswith("lowpass_stage_")), effects={key: any(name in step.get("names",[]) and not step.get("bypassed",False) for step in c["pipeline"]) if key!="compressor" else any(step.get("name")=="compressor" and not step.get("bypassed",False) for step in c["pipeline"]) for key,name in {"eq":"eq_1","lowpass":"lowpass","limiter":"limiter","compressor":"compressor"}.items()}, eq=[f["eq_"+str(i)]["parameters"]["gain"] for i in range(1,11)], input_gain=f["input_gain"]["parameters"]["gain"], output_gain=f["output_gain"]["parameters"]["gain"], lowpass=f["lowpass"]["parameters"]["freq"], threshold=p["threshold"], ratio=p["factor"], attack=p["attack"]*1000, release=p["release"]*1000, makeup=p["makeup_gain"], ceiling=f["limiter"]["parameters"]["clip_limit"], mono=any(x["type"]=="Mixer" and not x.get("bypassed",False) for x in c["pipeline"]))
 
 def number(v, lo, hi):
     if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or not lo <= v <= hi:
@@ -77,7 +77,26 @@ def update():
                 for i,g in enumerate(v,1): f["eq_"+str(i)]["parameters"]["gain"]=number(g,-12,12)
             elif key in ("input_gain","output_gain"):
                 f[key]["parameters"]["gain"]=number(v,-60,12)
-            elif key=="lowpass": f[key]["parameters"]["freq"]=number(v,1000,22000)
+            elif key=="lowpass":
+                freq=number(v,1000,22000)
+                for name in f:
+                    if name=="lowpass" or name.startswith("lowpass_stage_"): f[name]["parameters"]["freq"]=freq
+            elif key=="slope":
+                if v not in (12,24,36,48): raise ValueError("Invalid slope")
+                n=int(v/12)
+                freq=f["lowpass"]["parameters"]["freq"]
+                for name in list(f):
+                    if name.startswith("lowpass_stage_"): del f[name]
+                names=["lowpass"]+["lowpass_stage_"+str(i) for i in range(1,n)]
+                for i,name in enumerate(names):
+                    f[name]={"type":"Biquad","parameters":{"type":"Lowpass","freq":freq,"q":1/(2*math.cos((2*i+1)*math.pi/(4*n)))}}
+                pipeline=[]
+                for step in c["pipeline"]:
+                    if step["type"]!="Filter": pipeline.append(step); continue
+                    for name in step.get("names",[]):
+                        if name.startswith("lowpass_stage_"): continue
+                        pipeline.append(dict(step,names=names if name=="lowpass" else [name]))
+                c["pipeline"]=pipeline
             elif key=="ceiling": f["limiter"]["parameters"]["clip_limit"]=number(v,-30,0)
             elif key=="threshold": p[key]=number(v,-60,0)
             elif key=="ratio": p["factor"]=number(v,1,20)
@@ -97,7 +116,7 @@ def update():
                 for effect,enabled in v.items():
                     if effect not in (*groups,"compressor") or not isinstance(enabled,bool): raise ValueError("Invalid effect")
                     for step in pipeline:
-                        if (effect=="compressor" and step.get("name")=="compressor") or (effect in groups and any(n in groups[effect] for n in step.get("names",[]))):
+                        if (effect=="compressor" and step.get("name")=="compressor") or (effect in groups and any(n in groups[effect] or (effect=="lowpass" and n.startswith("lowpass_stage_")) for n in step.get("names",[]))):
                             step["bypassed"]=not enabled
             elif key=="mono":
                 if not isinstance(v,bool): raise ValueError("Boolean required")
