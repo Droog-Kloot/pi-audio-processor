@@ -1,5 +1,7 @@
 import json
 import math
+import os
+import yaml
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -8,6 +10,16 @@ import websocket
 
 app = Flask(__name__, static_folder=str(Path(__file__).resolve().parents[1] / "web"), static_url_path="/static")
 lock = threading.Lock()
+STATE = Path(__file__).resolve().parents[1] / 'state' / 'active.yml'
+
+def save_config(c):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix('.tmp')
+    with tmp.open('w') as stream:
+        yaml.safe_dump(c, stream, sort_keys=False)
+        stream.flush()
+        os.fsync(stream.fileno())
+    tmp.replace(STATE)
 
 def rpc(ws, command, value=None):
     ws.send(json.dumps(command if value is None else {command: value}))
@@ -77,6 +89,7 @@ def update():
                     if step["type"]=="Mixer": step["bypassed"]=not v
             else: raise ValueError("Unknown parameter")
         rpc(ws,"SetConfigJson",json.dumps(c))
+        save_config(c)
     return jsonify(ok=True)
 
 @app.errorhandler(Exception)
