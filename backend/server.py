@@ -54,9 +54,23 @@ def meters():
 def settings():
     with lock, connect() as ws:
         c = config(ws)
+        ensure_highpass(c)
         f = c["filters"]
         p = c["processors"]["compressor"]["parameters"]
-        return jsonify(slope=12*sum(1 for step in c["pipeline"] for name in step.get("names",[]) if name=="lowpass" or name.startswith("lowpass_stage_")), effects={key: any(name in step.get("names",[]) and not step.get("bypassed",False) for step in c["pipeline"]) if key!="compressor" else any(step.get("name")=="compressor" and not step.get("bypassed",False) for step in c["pipeline"]) for key,name in {"eq":"eq_1","lowpass":"lowpass","limiter":"limiter","compressor":"compressor"}.items()}, eq=[f["eq_"+str(i)]["parameters"]["gain"] for i in range(1,11)], input_gain=f["input_gain"]["parameters"]["gain"], output_gain=f["output_gain"]["parameters"]["gain"], lowpass=f["lowpass"]["parameters"]["freq"], threshold=p["threshold"], ratio=p["factor"], attack=p["attack"]*1000, release=p["release"]*1000, makeup=p["makeup_gain"], ceiling=f["limiter"]["parameters"]["clip_limit"], mono=any(x["type"]=="Mixer" and not x.get("bypassed",False) for x in c["pipeline"]))
+        return jsonify(highpass=f["highpass"]["parameters"]["freq"], slope=12*sum(1 for step in c["pipeline"] for name in step.get("names",[]) if name=="lowpass" or name.startswith("lowpass_stage_")), effects={key: any(name in step.get("names",[]) and not step.get("bypassed",False) for step in c["pipeline"]) if key!="compressor" else any(step.get("name")=="compressor" and not step.get("bypassed",False) for step in c["pipeline"]) for key,name in {"highpass":"highpass","eq":"eq_1","lowpass":"lowpass","limiter":"limiter","compressor":"compressor"}.items()}, eq=[f["eq_"+str(i)]["parameters"]["gain"] for i in range(1,11)], input_gain=f["input_gain"]["parameters"]["gain"], output_gain=f["output_gain"]["parameters"]["gain"], lowpass=f["lowpass"]["parameters"]["freq"], threshold=p["threshold"], ratio=p["factor"], attack=p["attack"]*1000, release=p["release"]*1000, makeup=p["makeup_gain"], ceiling=f["limiter"]["parameters"]["clip_limit"], mono=any(x["type"]=="Mixer" and not x.get("bypassed",False) for x in c["pipeline"]))
+
+def ensure_highpass(c):
+    if "highpass" not in c["filters"]:
+        c["filters"]["highpass"]={"type":"Biquad","parameters":{"type":"Highpass","freq":50,"q":0.70710678}}
+        c["pipeline"].insert(0,{"type":"Filter","channels":[0,1],"names":["highpass"],"bypassed":True})
+
+@app.get("/api/system")
+def system_stats():
+    with open("/proc/stat") as stream:
+        values=list(map(int,stream.readline().split()[1:9]))
+    try: temp=float(Path("/sys/class/thermal/thermal_zone0/temp").read_text())/1000
+    except (OSError,ValueError): temp=None
+    return jsonify(total=sum(values),idle=values[3]+values[4],temperature=temp)
 
 def number(v, lo, hi):
     if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or not lo <= v <= hi:
@@ -70,6 +84,7 @@ def update():
     data = request.get_json()
     with lock, connect() as ws:
         c = config(ws)
+        ensure_highpass(c)
         f = c["filters"]
         p = c["processors"]["compressor"]["parameters"]
         for key,v in data.items():
@@ -78,6 +93,7 @@ def update():
                 for i,g in enumerate(v,1): f["eq_"+str(i)]["parameters"]["gain"]=number(g,-12,12)
             elif key in ("input_gain","output_gain"):
                 f[key]["parameters"]["gain"]=number(v,-60,12)
+            elif key=="highpass": f[key]["parameters"]["freq"]=number(v,20,1000)
             elif key=="lowpass":
                 freq=number(v,1000,22000)
                 for name in f:
@@ -105,7 +121,7 @@ def update():
             elif key in ("attack","release"): p[key]=number(v,1,2000)/1000
             elif key=="effects":
                 if not isinstance(v,dict): raise ValueError("Invalid effects")
-                groups={"eq":["eq_"+str(i) for i in range(1,11)],"lowpass":["lowpass"],"limiter":["limiter"]}
+                groups={"highpass":["highpass"],"eq":["eq_"+str(i) for i in range(1,11)],"lowpass":["lowpass"],"limiter":["limiter"]}
                 # Split combined filter steps so each effect can be bypassed independently.
                 pipeline=[]
                 for step in c["pipeline"]:
