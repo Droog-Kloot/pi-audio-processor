@@ -4,7 +4,7 @@
 *{box-sizing:border-box}body{background:#10151b;color:#e6edf3;font:16px system-ui;margin:auto;max-width:1000px;padding:24px}h1{font-size:28px}h2{font-size:18px;margin-top:0}section{background:#1b232d;border:1px solid #35404c;border-radius:12px;padding:20px;margin:16px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.grid section{margin:0}label{display:flex;align-items:center;gap:12px;margin:12px 0}label span{min-width:100px}input[type=range]{flex:1;min-width:60px;accent-color:#42d99b}output{min-width:80px;text-align:right;font-variant-numeric:tabular-nums}button,select{background:#263544;color:white;border:1px solid #506070;border-radius:6px;padding:9px}button{cursor:pointer}meter{width:100%;height:20px;accent-color:#42d99b}.status{color:#42d99b}#error{color:#ff9b91;white-space:pre-wrap}small{color:#aab8c5}#eq label span{min-width:65px}
 #eq{display:grid;grid-template-columns:repeat(10,minmax(45px,1fr));overflow-x:auto;gap:4px}#eq label{flex-direction:column;gap:8px}#eq label span{min-width:0;font-size:12px}#eq input{writing-mode:vertical-lr;direction:rtl;width:24px;height:150px;flex:none;min-width:0}#eq output{min-width:0;font-size:12px}canvas{width:100%;height:220px} .effect{display:inline-flex;gap:8px;align-items:center;margin-right:15px}
 </style>
-<h1>Pi Audio Processor</h1><p id="status" class="status">Connecting…</p><p id="error" role="alert"></p>
+<h1>Pi Audio Processor</h1><p id="status" class="status">Connecting…</p><p id="system">CPU: — · Temperature: —</p><p id="error" role="alert"></p>
 <section><h2>Presets</h2><label><input id="presetName" maxlength="48" placeholder="Preset name"><button id="savePreset">Save current</button></label><label><select id="presetList"></select><button id="loadPreset">Load</button><button id="deletePreset">Delete</button></label></section><section><h2>Effects</h2><div id="effects"></div></section><section><h2>Signal levels · dBFS peak</h2><div id="meters"></div></section>
 <div class="grid"><section><h2>Signal routing</h2><label>Mode <select id="mono"><option value="true">Mono</option><option value="false">Stereo</option></select></label><div id="routing"></div></section><section><h2>Compressor</h2><div id="compressor"></div></section></div>
 <section><h2>10-band equalizer</h2><button id="reset">Reset EQ</button><canvas id="curve" width="900" height="250"></canvas><div id="eq"></div></section>
@@ -17,17 +17,18 @@ async function api(path,body){const r=await fetch('/api/'+path,body===undefined?
 function send(patch){if(!ready)return;queue=queue.catch(()=>{}).then(async()=>{try{await api('settings',patch);$('error').textContent=''}catch(e){$('error').textContent=e.message;try{await load()}catch(_){}}});}
 function slider(parent,key,label,min,max,step,unit,index){const row=document.createElement('label'),name=document.createElement('span'),input=document.createElement('input'),out=document.createElement('output');name.textContent=label;input.type='range';input.min=min;input.max=max;input.step=step;input.id=index===undefined?key:key+index;input.dataset.unit=unit;input.oninput=()=>{out.textContent=input.value+' '+unit;drawCurve()};input.onchange=()=>{if(index===undefined){settings[key]=Number(input.value);send({[key]:settings[key]})}else{settings.eq[index]=Number(input.value);send({eq:[...settings.eq]})}};row.append(name,input,out);$(parent).append(row)}
 slider('routing','input_gain','Input gain',-60,12,.5,'dB');slider('routing','output_gain','Output gain',-60,12,.5,'dB');slider('routing','lowpass','Low-pass',1000,22000,100,'Hz');
+slider('routing','highpass','High-pass',20,1000,10,'Hz');
 slider('routing','slope','Slope',12,96,12,'dB/oct');
 slider('compressor','threshold','Threshold',-60,0,1,'dBFS');slider('compressor','ratio','Ratio',1,20,.5,':1');slider('compressor','attack','Attack',1,100,1,'ms');slider('compressor','release','Release',10,1000,10,'ms');slider('compressor','makeup','Make-up',0,24,.5,'dB');
 slider('limiter','ceiling','Ceiling',-30,0,.5,'dBFS');
 [31.5,63,125,250,500,1000,2000,4000,8000,16000].forEach((f,i)=>slider('eq','eq',f+' Hz',-12,12,.5,'dB',i));
 const frequencies=[31.5,63,125,250,500,1000,2000,4000,8000,16000];
-for(const key of ['eq','compressor','lowpass','limiter']){
- const label=document.createElement('label'), el=document.createElement('input');label.className='effect';el.type='checkbox';el.id='effect_'+key;label.append(el, key);$('effects').append(label);el.onchange=()=>{send({effects:{[key]:el.checked}});drawCurve()};
+for(const key of ['eq','compressor','highpass','lowpass','limiter']){
+ const label=document.createElement('label'), el=document.createElement('input');label.className='effect';el.type='checkbox';el.id='effect_'+key;label.append(el, key);$('effects').append(label);el.onchange=()=>{settings.effects[key]=el.checked;send({effects:{[key]:el.checked}});drawCurve()};
 }
 function response(f,f0,q,g,low){
  const w=2*Math.PI*f0/48000, a=Math.sin(w)/(2*q), C=Math.cos(w), A=10**(g/40);
- const b=low?[(1-C)/2,1-C,(1-C)/2]:[1+a*A,-2*C,1-a*A];
+ const b=low==="high"?[(1+C)/2,-(1+C),(1+C)/2]:low?[(1-C)/2,1-C,(1-C)/2]:[1+a*A,-2*C,1-a*A];
  const d=low?[1+a,-2*C,1-a]:[1+a/A,-2*C,1-a/A];
  const x=2*Math.PI*f/48000;
  const mag=k=>Math.hypot(k[0]+k[1]*Math.cos(x)+k[2]*Math.cos(2*x),k[1]*Math.sin(x)+k[2]*Math.sin(2*x));
@@ -41,11 +42,11 @@ function drawCurve(){
  for(let g=-36;g<=18;g+=6){ctx.beginPath();ctx.moveTo(L,Y(g));ctx.lineTo(R,Y(g));ctx.stroke();ctx.fillText(g+' dB',0,Y(g)+4)}
  for(const f of [20,50,100,200,500,1000,2000,5000,10000,20000]){ctx.beginPath();ctx.moveTo(X(f),T);ctx.lineTo(X(f),B);ctx.stroke();ctx.fillText(f>=1000?f/1000+'k':f,X(f)-8,H-8)}
  ctx.save();ctx.beginPath();ctx.rect(L,T,R-L,B-T);ctx.clip();ctx.beginPath();ctx.strokeStyle='#42d99b';ctx.lineWidth=2;
- for(let i=0;i<=600;i++){const f=20*1000**(i/600);let g=0;if($('effect_eq')?.checked)frequencies.forEach((f0,j)=>g+=response(f,f0,1.414,Number($('eq'+j).value),false));if($('effect_lowpass')?.checked){const n=Number($('slope').value)/12;for(let j=0;j<n;j++)g+=response(f,Number($('lowpass').value),1/(2*Math.cos((2*j+1)*Math.PI/(4*n))),0,true);}if(i===0)ctx.moveTo(X(f),Y(g));else ctx.lineTo(X(f),Y(g))}ctx.stroke();ctx.restore();
+ for(let i=0;i<=600;i++){const f=20*1000**(i/600);let g=0;if($('effect_eq')?.checked)frequencies.forEach((f0,j)=>g+=response(f,f0,1.414,Number($('eq'+j).value),false));if($('effect_highpass')?.checked)g+=response(f,Number($('highpass').value),.70710678,0,'high');if($('effect_lowpass')?.checked){const n=Number($('slope').value)/12;for(let j=0;j<n;j++)g+=response(f,Number($('lowpass').value),1/(2*Math.cos((2*j+1)*Math.PI/(4*n))),0,true);}if(i===0)ctx.moveTo(X(f),Y(g));else ctx.lineTo(X(f),Y(g))}ctx.stroke();ctx.restore();
 }
 function display(){document.querySelectorAll('input[type=range]').forEach(el=>{el.value=el.id.startsWith('eq')?settings.eq[Number(el.id.slice(2))]:settings[el.id];el.oninput()});$('mono').value=String(settings.mono);for(const [k,v] of Object.entries(settings.effects||{}))$('effect_'+k).checked=v;drawCurve()}
 async function load(){settings=await api('settings');display();ready=true}
-$('mono').onchange=()=>send({mono:$('mono').value==='true'});
+$('mono').onchange=()=>{settings.mono=$('mono').value==='true';send({mono:settings.mono})};
 $('reset').onclick=()=>{if(!ready)return;settings.eq=Array(10).fill(0);display();send({eq:[...settings.eq]})};
 ['Input L','Input R','Output L','Output R'].forEach((name,i)=>{const row=document.createElement('label'),s=document.createElement('span'),m=document.createElement('meter'),o=document.createElement('output');s.textContent=name;m.min=-60;m.max=0;m.value=-60;m.id='m'+i;o.id='v'+i;row.append(s,m,o);$('meters').append(row)});
 async function poll(){try{const d=await api('meters');$('status').textContent=d.state;[...d.capture,...d.playback].forEach((v,i)=>{if(i>3)return;$('m'+i).value=Math.max(-60,v);$('v'+i).textContent=v<-100?'−∞':v.toFixed(1)})}catch(e){$('status').textContent='Disconnected'}finally{setTimeout(poll,250)}}
@@ -55,5 +56,7 @@ $('savePreset').onclick=()=>presetAction(async()=>{await api('presets',{name:$('
 $('loadPreset').onclick=()=>presetAction(async()=>{if(!$('presetList').value)return;await api('presets/load',{name:$('presetList').value});await load()});
 $('deletePreset').onclick=()=>{const name=$('presetList').value;if(name&&confirm('Delete preset '+name+'?'))presetAction(async()=>{await api('presets/delete',{name});await refreshPresets()})};
 refreshPresets().catch(e=>$('error').textContent=e.message);
-load().catch(e=>$('error').textContent=e.message);poll();
+let previousSystem=null;
+async function systemPoll(){try{const d=await api('system');const dt=previousSystem?d.total-previousSystem.total:0;const cpu=dt>0?(100*(1-(d.idle-previousSystem.idle)/dt)).toFixed(1)+'%':'—';$('system').textContent='CPU: '+cpu+' · Temperature: '+(d.temperature===null?'—':d.temperature.toFixed(1)+' °C');previousSystem=d}catch(e){$('system').textContent='System telemetry unavailable'}finally{setTimeout(systemPoll,2000)}}
+load().catch(e=>$('error').textContent=e.message);poll();systemPoll();
 </script></html>
