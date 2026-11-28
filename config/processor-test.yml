@@ -1,0 +1,146 @@
+devices:
+  samplerate: 48000
+  chunksize: 256
+  capture:
+    type: Alsa
+    channels: 2
+    device: "hw:Loopback,1,0"
+    format: S32_LE
+  playback:
+    type: Alsa
+    channels: 2
+    device: "plughw:Headphones,0"
+    format: S32_LE
+  enable_rate_adjust: true
+mixers:
+  mono:
+    channels:
+      in: 2
+      out: 2
+    mapping:
+      - dest: 0
+        sources:
+          - channel: 0
+            gain: -6.0206
+          - channel: 1
+            gain: -6.0206
+      - dest: 1
+        sources:
+          - channel: 0
+            gain: -6.0206
+          - channel: 1
+            gain: -6.0206
+filters:
+  input_gain:
+    type: Gain
+    parameters:
+      gain: -6
+  lowpass:
+    type: Biquad
+    parameters:
+      type: Lowpass
+      freq: 10000
+      q: 0.70710678
+  eq_1:
+    type: Biquad
+    parameters:
+      type: Peaking
+      freq: 31.5
+      gain: 0.0
+      q: 1.414
+  eq_2:
+    type: Biquad
+    parameters:
+      type: Peaking
+      freq: 63
+      gain: 0.0
+      q: 1.414
+  eq_3:
+    type: Biquad
+    parameters:
+      type: Peaking
+      freq: 125
+      gain: 0.0
+      q: 1.414
+  eq_4:
+    type: Biquad
+    parameters:
+      type: Peaking
+      freq: 250
+      gain: 0.0
+      q: 1.414
+  eq_5:
+    type: Biquad
+    parameters:
+      type: Peaking
+      freq: 500
+      gain: 0.0
+      q: 1.414
+  eq_6:
+    type: Biquad
+    parameters:
+      type: Peaking
+      freq: 1000
+      gain: 0.0
+      q: 1.414
+  eq_7:
+    type: Biquad
+    parameters:
+      type: Peaking
+      freq: 2000
+      gain: 0.0
+      q: 1.414
+  eq_8:
+    type: Biquad
+    parameters:
+      type: Peaking
+      freq: 4000
+      gain: 0.0
+      q: 1.414
+  eq_9:
+    type: Biquad
+    parameters:
+      type: Peaking
+      freq: 8000
+      gain: 0.0
+      q: 1.414
+  eq_10:
+    type: Biquad
+    parameters:
+      type: Peaking
+      freq: 16000
+      gain: 0.0
+      q: 1.414
+  output_gain:
+    type: Gain
+    parameters:
+      gain: 0.0
+  limiter:
+    type: Limiter
+    parameters:
+      clip_limit: -1.0
+      soft_clip: false
+processors:
+  compressor:
+    type: Compressor
+    parameters:
+      channels: 2
+      attack: 0.01
+      release: 0.15
+      threshold: -18.0
+      factor: 4.0
+      makeup_gain: 0.0
+pipeline:
+  - type: Filter
+    channels: [0, 1]
+    names: [input_gain]
+  - type: Mixer
+    name: mono
+  - type: Filter
+    channels: [0, 1]
+    names: [eq_1, eq_2, eq_3, eq_4, eq_5, eq_6, eq_7, eq_8, eq_9, eq_10, lowpass]
+  - type: Processor
+    name: compressor
+  - type: Filter
+    channels: [0, 1]
+    names: [output_gain, limiter]
