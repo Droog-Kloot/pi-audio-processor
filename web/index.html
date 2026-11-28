@@ -17,6 +17,7 @@ async function api(path,body){const r=await fetch('/api/'+path,body===undefined?
 function send(patch){if(!ready)return;queue=queue.catch(()=>{}).then(async()=>{try{await api('settings',patch);$('error').textContent=''}catch(e){$('error').textContent=e.message;try{await load()}catch(_){}}});}
 function slider(parent,key,label,min,max,step,unit,index){const row=document.createElement('label'),name=document.createElement('span'),input=document.createElement('input'),out=document.createElement('output');name.textContent=label;input.type='range';input.min=min;input.max=max;input.step=step;input.id=index===undefined?key:key+index;input.dataset.unit=unit;input.oninput=()=>{out.textContent=input.value+' '+unit;drawCurve()};input.onchange=()=>{if(index===undefined){settings[key]=Number(input.value);send({[key]:settings[key]})}else{settings.eq[index]=Number(input.value);send({eq:[...settings.eq]})}};row.append(name,input,out);$(parent).append(row)}
 slider('routing','input_gain','Input gain',-60,12,.5,'dB');slider('routing','output_gain','Output gain',-60,12,.5,'dB');slider('routing','lowpass','Low-pass',1000,22000,100,'Hz');
+slider('routing','slope','Slope',12,48,12,'dB/oct');
 slider('compressor','threshold','Threshold',-60,0,1,'dBFS');slider('compressor','ratio','Ratio',1,20,.5,':1');slider('compressor','attack','Attack',1,100,1,'ms');slider('compressor','release','Release',10,1000,10,'ms');slider('compressor','makeup','Make-up',0,24,.5,'dB');
 slider('limiter','ceiling','Ceiling',-30,0,.5,'dBFS');
 [31.5,63,125,250,500,1000,2000,4000,8000,16000].forEach((f,i)=>slider('eq','eq',f+' Hz',-12,12,.5,'dB',i));
@@ -40,7 +41,7 @@ function drawCurve(){
  for(let g=-36;g<=18;g+=6){ctx.beginPath();ctx.moveTo(L,Y(g));ctx.lineTo(R,Y(g));ctx.stroke();ctx.fillText(g+' dB',0,Y(g)+4)}
  for(const f of [20,50,100,200,500,1000,2000,5000,10000,20000]){ctx.beginPath();ctx.moveTo(X(f),T);ctx.lineTo(X(f),B);ctx.stroke();ctx.fillText(f>=1000?f/1000+'k':f,X(f)-8,H-8)}
  ctx.save();ctx.beginPath();ctx.rect(L,T,R-L,B-T);ctx.clip();ctx.beginPath();ctx.strokeStyle='#42d99b';ctx.lineWidth=2;
- for(let i=0;i<=600;i++){const f=20*1000**(i/600);let g=0;if($('effect_eq')?.checked)frequencies.forEach((f0,j)=>g+=response(f,f0,1.414,Number($('eq'+j).value),false));if($('effect_lowpass')?.checked)g+=response(f,Number($('lowpass').value),.70710678,0,true);if(i===0)ctx.moveTo(X(f),Y(g));else ctx.lineTo(X(f),Y(g))}ctx.stroke();ctx.restore();
+ for(let i=0;i<=600;i++){const f=20*1000**(i/600);let g=0;if($('effect_eq')?.checked)frequencies.forEach((f0,j)=>g+=response(f,f0,1.414,Number($('eq'+j).value),false));if($('effect_lowpass')?.checked){const n=Number($('slope').value)/12;for(let j=0;j<n;j++)g+=response(f,Number($('lowpass').value),1/(2*Math.cos((2*j+1)*Math.PI/(4*n))),0,true);}if(i===0)ctx.moveTo(X(f),Y(g));else ctx.lineTo(X(f),Y(g))}ctx.stroke();ctx.restore();
 }
 function display(){document.querySelectorAll('input[type=range]').forEach(el=>{el.value=el.id.startsWith('eq')?settings.eq[Number(el.id.slice(2))]:settings[el.id];el.oninput()});$('mono').value=String(settings.mono);for(const [k,v] of Object.entries(settings.effects||{}))$('effect_'+k).checked=v;drawCurve()}
 async function load(){settings=await api('settings');display();ready=true}
