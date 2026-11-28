@@ -5,12 +5,12 @@ devices:
     type: Alsa
     channels: 2
     device: "hw:Loopback,1,0"
-    format: S32LE
+    format: S32_LE
   playback:
     type: Alsa
     channels: 2
     device: "plughw:Headphones,0"
-    format: S32LE
+    format: S32_LE
   enable_rate_adjust: true
 mixers:
   mono:
